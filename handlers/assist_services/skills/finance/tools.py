@@ -10,6 +10,7 @@ import os
 from datetime import date as date_today
 from pathlib import Path
 
+from handlers.assist_services import tally_client
 from handlers.assist_services.skills.base import Skill
 from handlers.assist_services.skills.finance.core import aggregate, apply_filters, order_rows
 from handlers.assist_services.sheets_client import (
@@ -519,7 +520,7 @@ def _commit(item: dict, context) -> tuple[str, str]:
                 cache.append(t)
                 cache_lower.add(t.lower())
         context.user_data["known_tags"] = cache
-    _log_transaction(
+    logged = _log_transaction(
         txn_type=item["txn_type"],
         amount=item["amount"],
         currency=item["currency"],
@@ -536,6 +537,14 @@ def _commit(item: dict, context) -> tuple[str, str]:
     )
     confirmation = "✅ Logged:\n" + format_transaction_confirmation(item)
     extras = ""
+    if tally_client.enabled():
+        try:
+            tally_client.mirror(logged["id"], item, context.user_data.get("chat_id", 0))
+        except Exception as e:
+            # The sheet has the row; this warning and the weekly diff cover the gap.
+            reason = "".join(c for c in str(e) if c not in "_*`[]")
+            confirmation += f"\n⚠️ Saved to the sheet, not to Tally: {reason}"
+            extras += " [not saved to Tally]"
     if item.get("recurring"):
         extras += " [recurring]"
     if item.get("linked_id"):
