@@ -194,6 +194,7 @@ async def activity_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await query.edit_message_text("❌ Cancelled.")
         return
 
+    context.user_data["chat_id"] = update.effective_chat.id  # Tally's chat allowlist
     outcomes: dict[str, str] = {}
     confirmations = []
     for item in items:
