@@ -18,27 +18,9 @@ from handlers.assist_services.skills import (
 )
 
 AWAIT_PROMPT = 1
+# Turning a sentence into fields is extraction work; Sonnet cost far more for it (issue #9).
+MODEL = "claude-haiku-5-5"
 _PENDING_PLACEHOLDER = "Confirmation preview shown to the user. Outcome will follow."
-
-
-def _patch_pending_outcomes(history: list, outcomes: dict[str, str]) -> None:
-    """Update tool_result blocks in saved history with actual Confirm/Cancel outcomes."""
-    if not outcomes:
-        return
-    for msg in history:
-        if msg.get("role") != "user":
-            continue
-        content = msg.get("content")
-        if not isinstance(content, list):
-            continue
-        for block in content:
-            if not isinstance(block, dict):
-                continue
-            if block.get("type") != "tool_result":
-                continue
-            tid = block.get("tool_use_id")
-            if tid in outcomes:
-                block["content"] = outcomes[tid]
 
 
 def _build_system_prompt(
@@ -105,15 +87,9 @@ async def assist_respond(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
         while True:
             response = await client.messages.create(
-                model="claude-sonnet-4-6",
+                model=MODEL,
                 max_tokens=1024,
-                system=[
-                    {
-                        "type": "text",
-                        "text": system_text,
-                        "cache_control": {"type": "ephemeral"},
-                    },
-                ],
+                system=system_text,
                 tools=ALL_TOOLS,
                 messages=messages,
             )
@@ -180,38 +156,23 @@ async def activity_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await query.answer()
 
     items = context.user_data.pop("pending_activities", [])
-    history = context.user_data.get("assist_history", [])
+
+    # A log ends with Confirm or Cancel; the next message starts fresh instead of
+    # resending this exchange on every later call (issue #9).
+    context.user_data.pop("assist_history", None)
 
     if query.data == "activity_cancel":
-        outcomes = {
-            item["tool_use_id"]: "User cancelled. Nothing was logged."
-            for item in items if item.get("tool_use_id")
-        }
-        _patch_pending_outcomes(history, outcomes)
-        if outcomes:
-            history.append({"role": "assistant", "content": "Cancelled."})
-        context.user_data["assist_history"] = history
         await query.edit_message_text("❌ Cancelled.")
         return
 
     context.user_data["chat_id"] = update.effective_chat.id  # Tally's chat allowlist
-    outcomes: dict[str, str] = {}
     confirmations = []
     for item in items:
-        tid = item.get("tool_use_id")
         try:
-            confirmation, outcome = commit_pending(item, context)
+            confirmation, _ = commit_pending(item, context)
             confirmations.append(confirmation)
-            if tid:
-                outcomes[tid] = outcome
         except Exception as e:
             confirmations.append(f"❌ Failed to log entry: {e}")
-            if tid:
-                outcomes[tid] = f"User confirmed but logging failed: {e}"
-    _patch_pending_outcomes(history, outcomes)
-    if outcomes:
-        history.append({"role": "assistant", "content": "\n\n".join(confirmations)})
-    context.user_data["assist_history"] = history
     await query.edit_message_text("\n\n".join(confirmations), parse_mode="Markdown")
 
 
